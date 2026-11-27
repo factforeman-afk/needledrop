@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1117">
+<title>Needle Drop</title>
+<style>
+:root{--bg:#0e1117;--panel:#161b24;--ink:#e8ecf3;--muted:#8b97ab;--line:#262e3c;--accent:#7f9bff;--bad:#ff7a7a;--ok:#4cd3a0;color-scheme:dark}
+@media (prefers-color-scheme:light){:root{--bg:#eef1f5;--panel:#fff;--ink:#10141b;--muted:#586274;--line:#d3d9e2;--accent:#2b4eff;--bad:#c62828;--ok:#0f8a5f;color-scheme:light}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 40px max(16px,env(safe-area-inset-left))}
+main{max-width:640px;margin:0 auto;display:grid;gap:14px}
+h1{margin:0;font-size:1.8rem;letter-spacing:-.02em}
+h2{margin:0 0 10px;font:600 .75rem ui-monospace,Menlo,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+p{margin:0}.muted{color:var(--muted)}.small{font-size:.85rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+button,select,input{font:inherit;color:var(--ink)}
+button{background:transparent;border:1px solid var(--line);border-radius:10px;padding:12px 16px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5}
+input[type=text],select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px}
+.power{width:100%;font-size:1.15rem;padding:16px;background:var(--accent);border-color:var(--accent);color:#0b1020}
+.power.on{background:var(--bad);border-color:var(--bad)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}.row>button.fit{flex:none}
+.stack{display:grid;gap:8px}
+label{display:grid;gap:4px;font-size:.85rem;color:var(--muted)}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+li.pl{display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+li.pl span{overflow-wrap:anywhere}
+li.pl button{padding:6px 10px;font-size:.85rem}
+.now{font-size:1.25rem;font-weight:700;overflow-wrap:anywhere}
+#yt-box{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden}
+#yt-box iframe{width:100%;height:100%;display:block}
+.log li,.heard li{font-size:.85rem;color:var(--muted)}
+.err{color:var(--bad)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Needle Drop</h1>
+    <p class="muted">Plays your YouTube playlists one after another and starts over, until you turn it off.</p>
+  </header>
+
+  <section class="panel stack">
+    <button id="power" class="power" type="button">Start</button>
+    <div class="row">
+      <button id="pause" type="button" disabled>Pause</button>
+      <button id="skip" type="button" disabled>Next playlist</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Now playing</h2>
+    <div id="now" class="now">Turned off.</div>
+    <div id="now-sub" class="muted small"></div>
+    <div id="yt-wrap" style="margin-top:12px"><div id="yt-box"><div id="yt"></div></div></div>
+  </section>
+
+  <section class="panel stack">
+    <h2>My playlists</h2>
+    <ul id="lists"></ul>
+    <label>Playlist link
+      <input id="link" type="text" inputmode="url" placeholder="https://www.youtube.com/playlist?list=..." autocomplete="off">
+    </label>
+    <label>Name (optional)
+      <input id="name" type="text" placeholder="Morning mix" autocomplete="off">
+    </label>
+    <button id="add" type="button">Add playlist</button>
+    <p class="muted small">Playlists must be Public or Unlisted on YouTube. In the YouTube app: open the playlist, tap Share, Copy link.</p>
+  </section>
+
+  <section class="panel stack">
+    <h2>Settings</h2>
+    <label>Mode
+      <select id="mode">
+        <option value="rotate">Play all my playlists, round and round</option>
+        <option value="loop-one">Repeat only the first playlist</option>
+      </select>
+    </label>
+    <label>Order
+      <select id="order">
+        <option value="sequential">In my order</option>
+        <option value="shuffle">Shuffled each round</option>
+      </select>
+    </label>
+  </section>
+
+  <section class="panel"><h2>Heard most</h2><ol id="heard" class="heard" style="margin:0;padding-left:18px"></ol></section>
+  <section class="panel"><h2>Activity</h2><ul id="log" class="log"></ul></section>
+  <p class="muted small">Keep the screen on and the phone charging. Android pauses web pages when the screen turns off. This page keeps the screen awake while it is running.</p>
+</main>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const KEY="ndy:";
+const save=(k,v)=>{try{localStorage.setItem(KEY+k,JSON.stringify(v));}catch(e){}};
+const load=(k,d)=>{try{const v=localStorage.getItem(KEY+k);return v==null?d:JSON.parse(v);}catch(e){return d;}};
+
+let lists=load("lists",[]);
+$("#mode").value=load("mode","rotate"); $("#order").value=load("order","sequential");
+$("#mode").onchange=()=>save("mode",$("#mode").value);
+$("#order").onchange=()=>save("order",$("#order").value);
+
+/* ---------- helpers ---------- */
+function parseId(s){
+  s=String(s||"").trim();
+  const m=s.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  if(m)return m[1];
+  return /^(PL|UU|OL|FL|RD)[A-Za-z0-9_-]{8,}$/.test(s)?s:null;
+}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;}
+function log(msg,bad){
+  const li=el("li",new Date().toLocaleTimeString()+"  "+msg,bad?"err":"");
+  const ul=$("#log");ul.prepend(li);while(ul.children.length>40)ul.lastChild.remove();
+}
+function renderLists(){
+  const ul=$("#lists");ul.replaceChildren();
+  if(!lists.length){ul.append(el("li","No playlists yet. Add one below.","muted"));return;}
+  lists.forEach((p,i)=>{
+    const li=el("li",null,"pl");
+    li.append(el("span",p.name));
+    const b=el("button","Remove");b.type="button";
+    b.onclick=()=>{lists.splice(i,1);save("lists",lists);renderLists();};
+    li.append(b);ul.append(li);
+  });
+}
+function renderHeard(){
+  const rows=Object.values(load("history",{})).sort((a,b)=>b.count-a.count).slice(0,10);
+  const ol=$("#heard");ol.replaceChildren();
+  if(!rows.length){ol.append(el("li","Nothing yet."));return;}
+  rows.forEach(r=>ol.append(el("li",`${r.title} · ${r.artist} · ×${r.count}`)));
+}
+$("#add").onclick=()=>{
+  const id=parseId($("#link").value);
+  if(!id){log("That does not look like a YouTube playlist link.",true);return;}
+  if(lists.some(p=>p.id===id)){log("That playlist is already in your list.");return;}
+  lists.push({id,name:$("#name").value.trim()||"Playlist "+(lists.length+1)});
+  save("lists",lists);$("#link").value="";$("#name").value="";renderLists();
+};
+
+/* ---------- YouTube player ---------- */
+let player=null,apiReady=null;
+function loadApi(){
+  if(apiReady)return apiReady;
+  apiReady=new Promise((resolve,reject)=>{
+    window.onYouTubeIframeAPIReady=resolve;
+    const s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";
+    s.onerror=()=>{apiReady=null;reject(new Error("Could not reach YouTube. Check your internet."));};
+    document.head.append(s);
+  });
+  return apiReady;
+}
+async function ensurePlayer(){
+  if(player)return;
+  await loadApi();
+  await new Promise(res=>{
+    player=new YT.Player("yt",{width:"100%",height:"100%",playerVars:{playsinline:1,rel:0},events:{onReady:res,onStateChange:e=>onState(e.data),onError:e=>onError(e.data)}});
+  });
+}
+
+/* ---------- the agent ---------- */
+let running=false,userPaused=false,queue=[],cycles=0,cur=null,curLoop=false,startedAt=0;
+let errStreak=0,listFails=0,idle=0,nudges=0,wd=null,wake=null;
+
+function pickNext(){
+  if($("#mode").value==="loop-one")return lists[0];
+  if(!queue.length){
+    const q=[...lists];
+    if($("#order").value==="shuffle")for(let i=q.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[q[i],q[j]]=[q[j],q[i]];}
+    queue=q;cycles++;
+  }
+  return queue.shift();
+}
+function playNext(){
+  if(!running)return;
+  cur=pickNext();
+  curLoop=lists.length===1||$("#mode").value==="loop-one";
+  startedAt=Date.now();idle=0;nudges=0;errStreak=0;
+  log(`Playing ${cur.name}${curLoop?" (repeating)":""}${cycles>1&&!curLoop?" · round "+cycles:""}`);
+  player.loadPlaylist({list:cur.id,listType:"playlist",index:0});
+  player.setShuffle(false);
+  player.setLoop(curLoop);
+}
+function onState(s){
+  if(!running)return;
+  const S=YT.PlayerState;
+  if(s===S.PLAYING){
+    errStreak=0;listFails=0;idle=0;nudges=0;
+    const d=player.getVideoData();
+    if(d&&d.video_id&&d.video_id!==onState.last){
+      onState.last=d.video_id;
+      $("#now").textContent=d.title||"Playing";
+      $("#now-sub").textContent=`${d.author||""} · ${cur?cur.name:""}`;
+      const h=load("history",{}),k=d.video_id;
+      h[k]=h[k]||{title:d.title,artist:d.author,count:0};h[k].count++;save("history",h);renderHeard();
+      if("mediaSession" in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:d.title||"",artist:d.author||""});
+    }
+  }
+  if(s===S.ENDED&&!curLoop){
+    const list=player.getPlaylist()||[];
+    if(player.getPlaylistIndex()>=list.length-1){log(`Finished ${cur.name}.`);playNext();}
+  }
+}
+function onError(code){
+  if(!running)return;
+  log(`A video could not play (code ${code}). Skipping.`,true);
+  if(++errStreak>8){
+    errStreak=0;
+    if(++listFails>=Math.max(2,lists.length*2)){stop("None of your playlists can play here. Check that they are Public or Unlisted and that videos allow embedding.");return;}
+    log(`Nothing playable in ${cur.name}. Trying the next playlist.`,true);playNext();return;
+  }
+  player.nextVideo();
+}
+function watchdog(){
+  if(!running||userPaused||Date.now()-startedAt<8000)return;
+  const S=YT.PlayerState,st=player.getPlayerState();
+  if(st===S.PLAYING||st===S.BUFFERING){idle=0;nudges=0;return;}
+  if(++idle<2)return;
+  idle=0;
+  if(++nudges>3){nudges=0;log("Playback will not resume. Moving on.",true);playNext();return;}
+  log("Playback went quiet. Nudging it.");player.playVideo();
+}
+
+async function start(){
+  if(running)return;
+  if(!lists.length){log("Add at least one playlist first.",true);return;}
+  $("#power").disabled=true;$("#now").textContent="Starting…";
+  try{await ensurePlayer();}catch(e){log(e.message,true);$("#power").disabled=false;$("#now").textContent="Turned off.";return;}
+  running=true;userPaused=false;queue=[];cycles=0;errStreak=0;listFails=0;onState.last=null;
+  setUi(true);
+  wd=setInterval(watchdog,5000);
+  try{wake=await navigator.wakeLock?.request("screen");}catch(e){}
+  playNext();
+}
+function stop(reason){
+  if(!running)return;
+  running=false;clearInterval(wd);
+  try{player.stopVideo();}catch(e){}
+  try{wake&&wake.release();}catch(e){}wake=null;
+  setUi(false);
+  log(reason||"Turned off.",!!reason&&reason!=="Turned off.");
+}
+function setUi(on){
+  $("#power").disabled=false;
+  $("#power").textContent=on?"Turn off":"Start";
+  $("#power").classList.toggle("on",on);
+  $("#pause").disabled=!on;$("#skip").disabled=!on;$("#pause").textContent="Pause";
+  if(!on){$("#now").textContent="Turned off.";$("#now-sub").textContent="";}
+}
+$("#power").onclick=()=>running?stop("Turned off."):start();
+$("#pause").onclick=()=>{
+  if(!running)return;
+  if(userPaused){userPaused=false;player.playVideo();$("#pause").textContent="Pause";}
+  else{userPaused=true;player.pauseVideo();$("#pause").textContent="Resume";}
+};
+$("#skip").onclick=()=>{if(running){log("Skipping to the next playlist.");playNext();}};
+document.addEventListener("visibilitychange",async()=>{
+  if(running&&document.visibilityState==="visible"){try{wake=await navigator.wakeLock?.request("screen");}catch(e){}}
+});
+window.addEventListener("beforeunload",e=>{if(running){e.preventDefault();e.returnValue="";}});
+if("mediaSession" in navigator){
+  navigator.mediaSession.setActionHandler("pause",()=>$("#pause").click());
+  navigator.mediaSession.setActionHandler("play",()=>$("#pause").click());
+  navigator.mediaSession.setActionHandler("nexttrack",()=>$("#skip").click());
+}
+renderLists();renderHeard();
+</script>
+</body>
+</html>
